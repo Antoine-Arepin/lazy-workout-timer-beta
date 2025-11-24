@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LazyFit Workout Timer</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom font setup using Inter */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom background and subtle shadow for the main timer display */
+        .timer-display {
+            box-shadow: 0 10px 15px -3px rgba(59, 130, 246, 0.2), 0 4px 6px -2px rgba(59, 130, 246, 0.1);
+            transition: all 0.3s ease-in-out;
+        }
+    </style>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        'primary-blue': '#3b82f6',
+                        'lazy-red': '#ef4444',
+                        'lazy-bg': '#fee2e2',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main Application Container -->
+    <div id="app" class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 md:p-8 space-y-6">
+
+        <header class="text-center">
+            <h1 class="text-3xl font-extrabold text-gray-900">LazyFit</h1>
+            <p class="text-gray-500 mt-1">Your customizable daily routine.</p>
+        </header>
+
+        <!-- Timer and Exercise Display -->
+        <div class="timer-display bg-primary-blue text-white p-8 rounded-xl text-center select-none">
+            <p id="mode-text" class="text-sm font-medium mb-2 opacity-90"></p>
+            <div class="flex items-center justify-center">
+                <span id="exercise-icon" class="text-4xl mr-3"></span>
+                <h2 id="exercise-name" class="text-2xl font-bold"></h2>
+            </div>
+            
+            <div id="timer-box" class="mt-4 text-7xl font-mono font-extrabold tracking-wider">00:00</div>
+        </div>
+
+        <!-- Progress and Status -->
+        <div class="space-y-2">
+            <div class="flex justify-between text-sm font-medium text-gray-700">
+                <span>Progress: <span id="current-index">0</span> / <span id="total-exercises">0</span></span>
+                <span id="status-message" class="text-green-600">Ready</span>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                <div id="progress-bar" class="bg-primary-blue h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div id="controls" class="flex flex-col space-y-4">
+            
+            <!-- Main Action Button -->
+            <button id="main-action-button" onclick="startStopWorkout()" 
+                    class="w-full py-3 bg-green-600 text-white font-bold rounded-lg shadow-lg hover:bg-green-700 transition duration-150">
+                START WORKOUT
+            </button>
+
+            <!-- Secondary Controls -->
+            <div class="grid grid-cols-2 gap-4">
+                <button id="skip-button" onclick="nextExercise(true)" disabled
+                        class="py-3 bg-gray-200 text-gray-500 font-semibold rounded-lg hover:bg-gray-300 transition duration-150 disabled:opacity-50">
+                    SKIP
+                </button>
+                <button id="lazy-toggle-button" onclick="toggleLazyMode()" disabled
+                        class="py-3 bg-primary-blue text-white font-semibold rounded-lg shadow-md hover:bg-blue-600 transition duration-150 disabled:opacity-50">
+                    ACTIVATE LAZY MODE
+                </button>
+            </div>
+        </div>
+        
+    </div>
+
+    <script>
+        // --- Data Model ---
+        const WORKOUT_DATA = [
+            { id: 1, name: "Squats", duration: 40, lazyName: "Stretching", lazyDuration: 60, icon: "🦵" },
+            { id: 2, name: "Rest", duration: 15, lazyName: "Extended Rest", lazyDuration: 30, icon: "☕" },
+            { id: 3, name: "Push-ups", duration: 30, lazyName: "Wall Push-ups", lazyDuration: 45, icon: "💪" },
+            { id: 4, name: "Rest", duration: 15, lazyName: "Extended Rest", lazyDuration: 30, icon: "☕" },
+            { id: 5, name: "Plank Hold", duration: 60, lazyName: "Cat-Cow Stretch", lazyDuration: 75, icon: "🧘" },
+            { id: 6, name: "Cool Down", duration: 90, lazyName: "Cool Down", lazyDuration: 90, icon: "✨" },
+        ];
+
+        // --- State Variables ---
+        let currentRoutine = JSON.parse(JSON.stringify(WORKOUT_DATA)); // Deep copy to modify durations
+        let currentExerciseIndex = 0;
+        let timeRemaining = 0;
+        let isRunning = false;
+        let isPaused = false;
+        let isLazyMode = false;
+        let timerInterval = null;
+
+        // --- DOM Elements ---
+        const $exerciseName = document.getElementById('exercise-name');
+        const $exerciseIcon = document.getElementById('exercise-icon');
+        const $timerBox = document.getElementById('timer-box');
+        const $mainActionButton = document.getElementById('main-action-button');
+        const $lazyToggleButton = document.getElementById('lazy-toggle-button');
+        const $skipButton = document.getElementById('skip-button');
+        const $modeText = document.getElementById('mode-text');
+        const $progressBar = document.getElementById('progress-bar');
+        const $currentIndex = document.getElementById('current-index');
+        const $totalExercises = document.getElementById('total-exercises');
+        const $statusMessage = document.getElementById('status-message');
+        const $timerDisplay = document.querySelector('.timer-display');
+
+
+        // --- Initialization ---
+        function initialize() {
+            $totalExercises.textContent = currentRoutine.length;
+            displayCurrentExercise();
+        }
+
+        // --- Core Timer Logic ---
+        function updateTimer() {
+            if (!isRunning || isPaused) return;
+
+            timeRemaining--;
+            
+            // Update time display
+            const minutes = String(Math.floor(timeRemaining / 60)).padStart(2, '0');
+            const seconds = String(timeRemaining % 60).padStart(2, '0');
+            $timerBox.textContent = `${minutes}:${seconds}`;
+            
+            // Update progress bar
+            const totalDuration = getCurrentExerciseDuration();
+            const elapsed = totalDuration - timeRemaining;
+            const progress = (elapsed / totalDuration) * 100;
+            $progressBar.style.width = `${progress}%`;
+
+
+            if (timeRemaining <= 0) {
+                // If the last exercise is complete, finish the workout
+                if (currentExerciseIndex === currentRoutine.length - 1) {
+                    finishWorkout();
+                } else {
+                    // Otherwise, move to the next exercise
+                    nextExercise();
+                }
+            }
+        }
+
+        // --- State Management Functions ---
+
+        function startStopWorkout() {
+            if (isRunning) {
+                // Pause/Resume logic
+                isPaused = !isPaused;
+                if (isPaused) {
+                    clearInterval(timerInterval);
+                    $mainActionButton.textContent = 'RESUME';
+                    $mainActionButton.classList.replace('bg-primary-blue', 'bg-orange-500');
+                    $statusMessage.textContent = 'Paused';
+                    $statusMessage.classList.replace('text-green-600', 'text-orange-500');
+                    // Enable skip/lazy only when active, but leave them enabled if the user wants to switch mode while paused
+                } else {
+                    timerInterval = setInterval(updateTimer, 1000);
+                    $mainActionButton.textContent = 'PAUSE';
+                    $mainActionButton.classList.replace('bg-orange-500', 'bg-primary-blue');
+                    $statusMessage.textContent = 'In Progress';
+                    $statusMessage.classList.replace('text-orange-500', 'text-green-600');
+                }
+            } else {
+                // Initial start logic
+                isRunning = true;
+                currentExerciseIndex = 0;
+                $mainActionButton.textContent = 'PAUSE';
+                $mainActionButton.classList.replace('bg-green-600', 'bg-primary-blue');
+                $skipButton.disabled = false;
+                $lazyToggleButton.disabled = false;
+                $statusMessage.textContent = 'In Progress';
+                $statusMessage.classList.replace('text-green-600', 'text-primary-blue');
+                startExercise();
+            }
+        }
+
+        function startExercise() {
+            clearInterval(timerInterval);
+            const current = getCurrentExercise();
+            timeRemaining = current.duration; // duration is set based on lazy mode
+
+            displayCurrentExercise();
+            
+            timerInterval = setInterval(updateTimer, 1000);
+        }
+
+        function nextExercise(skipped = false) {
+            if (skipped) {
+                console.log('Exercise skipped.');
+            } else {
+                console.log('Exercise complete.');
+            }
+
+            // Move to next index
+            currentExerciseIndex++;
+            if (currentExerciseIndex < currentRoutine.length) {
+                isLazyMode = false; // Reset lazy mode for the new exercise
+                // Update lazy button state and appearance
+                updateLazyButton();
+                startExercise();
+            } else {
+                finishWorkout();
+            }
+        }
+
+        function finishWorkout() {
+            clearInterval(timerInterval);
+            isRunning = false;
+            isPaused = false;
+            $mainActionButton.textContent = 'WORKOUT COMPLETE!';
+            $mainActionButton.classList.replace('bg-primary-blue', 'bg-green-600');
+            $mainActionButton.disabled = true;
+            $skipButton.disabled = true;
+            $lazyToggleButton.disabled = true;
+            $statusMessage.textContent = 'Finished!';
+            $statusMessage.classList.replace('text-primary-blue', 'text-green-600');
+            $progressBar.style.width = `100%`;
+            $timerBox.textContent = 'DONE';
+            $currentIndex.textContent = currentRoutine.length;
+
+            // Simple celebratory UI change
+            $timerDisplay.classList.add('bg-green-600');
+            $timerDisplay.classList.remove('bg-primary-blue', 'bg-lazy-red');
+        }
+
+        function toggleLazyMode() {
+            if (!isRunning) return;
+
+            isLazyMode = !isLazyMode;
+            
+            // Stop current timer
+            clearInterval(timerInterval);
+            
+            // Update UI elements based on new mode
+            updateLazyButton();
+            
+            // Restart the exercise with the new duration
+            startExercise();
+        }
+
+        // --- Helper Functions ---
+
+        function getCurrentExercise() {
+            const original = currentRoutine[currentExerciseIndex];
+            if (isLazyMode) {
+                return {
+                    name: original.lazyName,
+                    duration: original.lazyDuration,
+                    icon: original.icon,
+                    isLazy: true
+                };
+            }
+            return {
+                name: original.name,
+                duration: original.duration,
+                icon: original.icon,
+                isLazy: false
+            };
+        }
+        
+        function getCurrentExerciseDuration() {
+             // Gets the actual base duration (standard or lazy) for progress calculation
+            return isLazyMode 
+                ? currentRoutine[currentExerciseIndex].lazyDuration 
+                : currentRoutine[currentExerciseIndex].duration;
+        }
+
+
+        function displayCurrentExercise() {
+            const exercise = getCurrentExercise();
+            const totalDuration = getCurrentExerciseDuration();
+            
+            // Reset time and progress
+            timeRemaining = totalDuration;
+            $timerBox.textContent = String(totalDuration).padStart(2, '0') + ':00';
+            $progressBar.style.width = `0%`;
+            
+            // Update UI text and numbers
+            $exerciseName.textContent = exercise.name;
+            $exerciseIcon.textContent = exercise.icon;
+            $currentIndex.textContent = currentExerciseIndex + 1;
+
+            // Update mode indicator and colors
+            if (exercise.isLazy) {
+                $timerDisplay.classList.remove('bg-primary-blue');
+                $timerDisplay.classList.add('bg-lazy-red');
+                $modeText.textContent = 'MODE: LAZY (Restorative)';
+                $modeText.classList.remove('opacity-90');
+                $lazyToggleButton.textContent = 'BACK TO STANDARD';
+            } else {
+                $timerDisplay.classList.remove('bg-lazy-red');
+                $timerDisplay.classList.add('bg-primary-blue');
+                $modeText.textContent = 'MODE: STANDARD (Active)';
+                $modeText.classList.add('opacity-90');
+                $lazyToggleButton.textContent = 'ACTIVATE LAZY MODE';
+            }
+            
+             // Ensure the completed color is removed if restarting
+            $timerDisplay.classList.remove('bg-green-600');
+        }
+        
+        function updateLazyButton() {
+            if (isLazyMode) {
+                $lazyToggleButton.classList.replace('bg-primary-blue', 'bg-lazy-red');
+                $lazyToggleButton.classList.add('shadow-xl');
+            } else {
+                $lazyToggleButton.classList.replace('bg-lazy-red', 'bg-primary-blue');
+                $lazyToggleButton.classList.remove('shadow-xl');
+            }
+        }
+
+
+        // Start the application
+        initialize();
+    </script>
+</body>
+</html>
